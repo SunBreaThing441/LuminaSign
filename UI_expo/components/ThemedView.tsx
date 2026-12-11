@@ -1,20 +1,12 @@
 import React from 'react';
-import { View, ViewProps, StyleSheet } from 'react-native';
+import { View, ViewProps } from 'react-native';
 import { useTheme } from '@/hooks/useThemeContext';
+import { Spacing } from '@/constants/theme';
 
 interface ThemedViewProps extends ViewProps {
-  variant?: 'primary' | 'card' | 'secondary' | 'transparent';
-  padding?: keyof typeof paddings;
+  variant?: 'primary' | 'card' | 'secondary' | 'transparent' | 'mist' | 'mint';
+  padding?: keyof typeof Spacing | 'none';
 }
-
-const paddings = {
-  none: 0,
-  xs: 4,
-  sm: 8,
-  md: 16,
-  lg: 24,
-  xl: 32,
-};
 
 export default function ThemedView({
   variant = 'primary',
@@ -24,27 +16,30 @@ export default function ThemedView({
 }: ThemedViewProps) {
   const { colors } = useTheme();
 
-  const getBackgroundColor = () => {
+  const backgroundColor = (() => {
     switch (variant) {
-      case 'primary':
-        return colors.background;
       case 'card':
-        return colors.card;
+        return colors.surface;
       case 'secondary':
-        return colors.border;
+        return colors.surfaceMuted;
+      case 'mist':
+        return colors.primarySoft;
+      case 'mint':
+        return colors.inclusionSoft;
       case 'transparent':
         return 'transparent';
+      case 'primary':
       default:
-        return colors.background;
+        return colors.canvas;
     }
-  };
+  })();
 
   return (
     <View
       style={[
         {
-          backgroundColor: getBackgroundColor(),
-          padding: paddings[padding],
+          backgroundColor,
+          padding: padding === 'none' ? 0 : Spacing[padding],
         },
         style,
       ]}

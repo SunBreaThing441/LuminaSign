@@ -1,20 +1,65 @@
 import React from 'react';
 import { Text, TextProps, StyleSheet } from 'react-native';
 import { useTheme } from '@/hooks/useThemeContext';
-import { typography } from '@/constants/Layout';
+import { FontFamilies, Typography } from '@/constants/theme';
+
+export type TextVariant = 'display' | 'h1' | 'h2' | 'h3' | 'h4' | 'body' | 'caption' | 'small';
+export type TextWeight = 'regular' | 'medium' | 'semibold' | 'bold';
 
 interface ThemedTextProps extends TextProps {
-  variant?: 'h1' | 'h2' | 'h3' | 'h4' | 'body' | 'caption' | 'small';
-  weight?: 'regular' | 'italic';
-  color?: keyof typeof variantColors | string;
+  variant?: TextVariant;
+  weight?: TextWeight;
+  color?: 'primary' | 'secondary' | 'tint' | 'inclusion' | 'warning' | 'alert' | 'error' | 'success' | 'inverse' | (string & {});
 }
 
-const variantColors = {
+const semanticColorMap = {
   primary: 'text',
   secondary: 'textSecondary',
   tint: 'tint',
+  inclusion: 'inclusion',
+  warning: 'warning',
+  alert: 'alert',
   error: 'error',
   success: 'success',
+  inverse: 'textInverse',
+} as const;
+
+const variantMetrics: Record<TextVariant, { fontSize: number; lineHeight: number; letterSpacing?: number }> = {
+  display: {
+    fontSize: Typography.size.display,
+    lineHeight: Typography.lineHeight.display,
+    letterSpacing: -0.8,
+  },
+  h1: {
+    fontSize: Typography.size.xxxl,
+    lineHeight: Typography.lineHeight.xxxl,
+    letterSpacing: -0.5,
+  },
+  h2: {
+    fontSize: Typography.size.xxl,
+    lineHeight: Typography.lineHeight.xxl,
+    letterSpacing: -0.3,
+  },
+  h3: {
+    fontSize: Typography.size.xl,
+    lineHeight: Typography.lineHeight.xl,
+  },
+  h4: {
+    fontSize: Typography.size.lg,
+    lineHeight: Typography.lineHeight.lg,
+  },
+  body: {
+    fontSize: Typography.size.md,
+    lineHeight: Typography.lineHeight.md,
+  },
+  caption: {
+    fontSize: Typography.size.sm,
+    lineHeight: Typography.lineHeight.sm,
+  },
+  small: {
+    fontSize: Typography.size.xs,
+    lineHeight: Typography.lineHeight.xs,
+  },
 };
 
 export default function ThemedText({
@@ -24,23 +69,24 @@ export default function ThemedText({
   style,
   ...props
 }: ThemedTextProps) {
-  const { colors } = useTheme();
-  
-  const fontFamily = `Radley-${weight.charAt(0).toUpperCase() + weight.slice(1)}`;
-  
-  const getColorValue = () => {
-    if (color in variantColors) {
-      return colors[variantColors[color as keyof typeof variantColors]];
-    }
-    return color;
-  };
+  const { colors, fontScaleFactor } = useTheme();
+
+  const fontFamily = FontFamilies[weight];
+  const colorKey = semanticColorMap[color as keyof typeof semanticColorMap];
+  const resolvedColor = colorKey ? colors[colorKey] : color;
+  const metrics = variantMetrics[variant];
 
   return (
     <Text
       style={[
         styles.baseText,
-        styles[variant],
-        { fontFamily, color: getColorValue() },
+        {
+          fontFamily,
+          color: resolvedColor,
+          fontSize: Math.round(metrics.fontSize * fontScaleFactor),
+          lineHeight: Math.round(metrics.lineHeight * fontScaleFactor),
+          letterSpacing: metrics.letterSpacing,
+        },
         style,
       ]}
       {...props}
@@ -50,39 +96,6 @@ export default function ThemedText({
 
 const styles = StyleSheet.create({
   baseText: {
-    fontSize: typography.size.md,
-    lineHeight: typography.lineHeight.md,
-  },
-  h1: {
-    fontSize: typography.size.xxxl,
-    lineHeight: typography.lineHeight.xxxl,
-    marginBottom: 16,
-  },
-  h2: {
-    fontSize: typography.size.xxl,
-    lineHeight: typography.lineHeight.xxl,
-    marginBottom: 12,
-  },
-  h3: {
-    fontSize: typography.size.xl,
-    lineHeight: typography.lineHeight.xl,
-    marginBottom: 8,
-  },
-  h4: {
-    fontSize: typography.size.lg,
-    lineHeight: typography.lineHeight.lg,
-    marginBottom: 8,
-  },
-  body: {
-    fontSize: typography.size.md,
-    lineHeight: typography.lineHeight.md,
-  },
-  caption: {
-    fontSize: typography.size.sm,
-    lineHeight: typography.lineHeight.sm,
-  },
-  small: {
-    fontSize: typography.size.xs,
-    lineHeight: typography.lineHeight.xs,
+    includeFontPadding: false,
   },
 });

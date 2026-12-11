@@ -1,67 +1,102 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { Translation } from '@/components/TranslationHistory';
-
-/* ──────────────────── TYPES ──────────────────── */
+import { useAuth } from '@/context/AuthContext';
+import { apiClient } from '@/services/apiClient';
 
 interface TranslationContextType {
   translations: Translation[];
-  addTranslation: (text: string) => void;
+  addTranslation: (text: string, source?: string, sessionId?: string) => void;
   clearHistory: () => void;
-  currentTranslation: string;            // 🔄 now always a string
-  setCurrentTranslation: (text: string) => void;
+  refreshTranslations: () => Promise<void>;
+  currentTranslation: string;
+  setCurrentTranslation: React.Dispatch<React.SetStateAction<string>>;
 }
-
-/* ──────────────────── CONTEXT ──────────────────── */
 
 const TranslationContext = createContext<TranslationContextType | undefined>(undefined);
 
-/* ──────────────────── PROVIDER ──────────────────── */
-
 export function TranslationProvider({ children }: { children: React.ReactNode }) {
+  const { isAuthenticated } = useAuth();
   const [translations, setTranslations] = useState<Translation[]>([]);
-  const [currentTranslation, setCurrentTranslation] = useState<string>('');   // 🔄 empty string, not null
+  const [currentTranslation, setCurrentTranslation] = useState<string>('');
 
-  /* ─ Load any saved history (e.g. AsyncStorage) ─ */
-  useEffect(() => {
-    // TODO: replace with AsyncStorage retrieval if/when you persist
-    setTranslations([]);    // placeholder – no saved data yet
+  const refreshTranslations = useCallback(async () => {
+    try {
+      const records = await apiClient.fetchTranslations();
+      setTranslations(
+        records.map((item) => ({
+          id: item.id,
+          text: item.text,
+          source: item.source,
+          timestamp: new Date(item.timestamp),
+        }))
+      );
+    } catch (error) {
+      console.warn('Could not load translations from backend:', error);
+    }
   }, []);
 
-  /* ──────────────── ACTIONS ──────────────── */
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setTranslations([]);
+      setCurrentTranslation('');
+      return;
+    }
+    void refreshTranslations();
+  }, [isAuthenticated, refreshTranslations]);
 
-  const addTranslation = (text: string) => {
+  const addTranslation = (text: string, source: string = 'camera', sessionId?: string) => {
+    const tempId = Date.now().toString();
     const newTranslation: Translation = {
-      id: Date.now().toString(),
+      id: tempId,
       text,
+      source,
       timestamp: new Date(),
     };
-    setTranslations(prev => [newTranslation, ...prev]);
-    // TODO: persist to AsyncStorage if needed
+    setTranslations((prev) => [newTranslation, ...prev]);
+
+    apiClient
+      .saveTranslation({ text, source, session_id: sessionId ?? null })
+      .then((saved) => {
+        setTranslations((prev) =>
+          prev.map((item) =>
+            item.id === tempId
+              ? {
+                  id: saved.id,
+                  text: saved.text,
+                  source: saved.source,
+                  timestamp: new Date(saved.timestamp),
+                }
+              : item
+          )
+        );
+      })
+      .catch((error) => {
+        console.warn('Could not persist translation to backend:', error);
+      });
   };
 
   const clearHistory = () => {
     setTranslations([]);
-    // TODO: also clear AsyncStorage if used
-  };
-
-  /* ──────────────── VALUE ──────────────── */
-
-  const value: TranslationContextType = {
-    translations,
-    addTranslation,
-    clearHistory,
-    currentTranslation,
-    setCurrentTranslation,
+    apiClient.clearTranslations().catch((error) => {
+      console.warn('Could not clear translations on backend:', error);
+    });
   };
 
   return (
-    <TranslationContext.Provider value={value}>
+    <TranslationContext.Provider
+      value={{
+        translations,
+        addTranslation,
+        clearHistory,
+        refreshTranslations,
+        currentTranslation,
+        setCurrentTranslation,
+      }}
+    >
       {children}
     </TranslationContext.Provider>
   );
 }
-
-/* ──────────────────── HOOK ──────────────────── */
 
 export const useTranslation = () => {
   const context = useContext(TranslationContext);

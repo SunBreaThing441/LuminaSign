@@ -24,6 +24,12 @@ wheels/
 venv/
 env/
 ENV/
+.pydeps/
+
+# Local Databases
+*.db
+*.sqlite
+*.sqlite3
 
 # IDE
 .idea/

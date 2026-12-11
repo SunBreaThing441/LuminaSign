@@ -1,0 +1,81 @@
+/* LuminaSign Global Web Styles — UNESCO-Aligned Civic-Tech Design System */
+
+:root {
+  --lumina-blue-primary: #4a7c9b;
+  --lumina-blue-deep: #2c4a5e;
+  --lumina-blue-mist: #e8f1f5;
+  --lumina-green-primary: #5e8c7b;
+  --lumina-green-sage: #8fb3a5;
+  --lumina-green-mint: #edf4f1;
+  --lumina-canvas: #f9f7f4;
+  --lumina-surface: #ffffff;
+  --lumina-sand: #efece6;
+  --lumina-border: #e2ddd5;
+  --lumina-charcoal: #1f2933;
+  --lumina-slate: #52606d;
+  --lumina-warning: #d99b43;
+  --lumina-alert: #c85a53;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--lumina-canvas);
+  color: var(--lumina-charcoal);
+  font-family: Inter_400Regular, Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* Accessible WCAG AAA Keyboard Focus Indicator */
+:focus-visible {
+  outline: 2px solid var(--lumina-blue-primary);
+  outline-offset: 2px;
+}
+
+/* Smooth Civic-Tech Scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--lumina-sand);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c5bdb0;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--lumina-blue-primary);
+}
+
+/* Glassmorphic Utility Surface */
+.lumina-glass {
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--lumina-border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

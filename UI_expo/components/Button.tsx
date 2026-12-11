@@ -7,19 +7,18 @@ import {
   View,
   Platform,
 } from 'react-native';
-import { useTheme } from '@/hooks/useThemeContext';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
+import { useTheme } from '@/hooks/useThemeContext';
+import { Radii, Spacing } from '@/constants/theme';
 import ThemedText from './ThemedText';
-import Colors from '@/constants/Colors';
-import Layout from '@/constants/Layout';
 
-interface ButtonProps extends TouchableOpacityProps {
+export interface ButtonProps extends TouchableOpacityProps {
   title: string;
-  variant?: 'primary' | 'secondary' | 'outline' | 'danger';
+  variant?: 'primary' | 'inclusion' | 'secondary' | 'outline' | 'danger' | 'ghost';
   size?: 'small' | 'medium' | 'large';
   loading?: boolean;
   icon?: React.ReactNode;
@@ -33,6 +32,7 @@ export default function Button({
   variant = 'primary',
   size = 'medium',
   loading = false,
+  disabled = false,
   icon,
   iconPosition = 'left',
   style,
@@ -40,111 +40,108 @@ export default function Button({
   onPressOut,
   ...props
 }: ButtonProps) {
-  const { colors, theme } = useTheme();
+  const { colors } = useTheme();
   const scale = useSharedValue(1);
 
   const handlePressIn = (e: any) => {
-    scale.value = withSpring(0.97);
-    onPressIn && onPressIn(e);
+    scale.value = withSpring(0.97, { damping: 16, stiffness: 260 });
+    onPressIn?.(e);
   };
 
   const handlePressOut = (e: any) => {
-    scale.value = withSpring(1);
-    onPressOut && onPressOut(e);
+    scale.value = withSpring(1, { damping: 16, stiffness: 260 });
+    onPressOut?.(e);
   };
 
-  const animatedStyle = useAnimatedStyle(() => {
-    return {
-      transform: [{ scale: scale.value }],
-    };
-  });
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
 
-  const getButtonStyles = () => {
-    let backgroundColor, textColor, borderColor, borderWidth;
-
+  const paletteStyle = (() => {
     switch (variant) {
-      case 'primary':
-        backgroundColor = colors.tint;
-        textColor = 'white';
-        borderColor = 'transparent';
-        borderWidth = 0;
-        break;
+      case 'inclusion':
+        return {
+          backgroundColor: colors.inclusion,
+          textColor: '#FFFFFF',
+          borderColor: 'transparent',
+          borderWidth: 0,
+        };
       case 'secondary':
-        backgroundColor = theme === 'light' ? Colors.neutral[100] : Colors.neutral[700];
-        textColor = colors.text;
-        borderColor = 'transparent';
-        borderWidth = 0;
-        break;
+        return {
+          backgroundColor: colors.surfaceMuted,
+          textColor: colors.text,
+          borderColor: colors.border,
+          borderWidth: 1,
+        };
       case 'outline':
-        backgroundColor = 'transparent';
-        textColor = colors.tint;
-        borderColor = colors.tint;
-        borderWidth = 1;
-        break;
+        return {
+          backgroundColor: 'transparent',
+          textColor: colors.primaryDeep,
+          borderColor: colors.primary,
+          borderWidth: 1.5,
+        };
       case 'danger':
-        backgroundColor = Colors.error[500];
-        textColor = 'white';
-        borderColor = 'transparent';
-        borderWidth = 0;
-        break;
+        return {
+          backgroundColor: colors.alert,
+          textColor: '#FFFFFF',
+          borderColor: 'transparent',
+          borderWidth: 0,
+        };
+      case 'ghost':
+        return {
+          backgroundColor: 'transparent',
+          textColor: colors.primary,
+          borderColor: 'transparent',
+          borderWidth: 0,
+        };
+      case 'primary':
       default:
-        backgroundColor = colors.tint;
-        textColor = 'white';
-        borderColor = 'transparent';
-        borderWidth = 0;
+        return {
+          backgroundColor: colors.primary,
+          textColor: '#FFFFFF',
+          borderColor: 'transparent',
+          borderWidth: 0,
+        };
     }
+  })();
 
-    const sizeStyles = {
-      height: size === 'small' ? 36 : size === 'medium' ? 44 : 52,
-      paddingHorizontal: size === 'small' ? 12 : size === 'medium' ? 16 : 24,
-      borderRadius: size === 'small' ? Layout.borderRadius.sm : Layout.borderRadius.md,
-    };
-
-    return {
-      backgroundColor,
-      textColor,
-      borderColor,
-      borderWidth,
-      ...sizeStyles,
-    };
+  const sizeStyles = {
+    height: size === 'small' ? 36 : size === 'medium' ? 44 : 52,
+    paddingHorizontal: size === 'small' ? Spacing.sm : size === 'medium' ? Spacing.md : Spacing.lg,
+    borderRadius: size === 'small' ? Radii.sm : Radii.md,
   };
 
-  const buttonStyles = getButtonStyles();
-  
-  const textSize = size === 'small' ? 'small' : size === 'medium' ? 'body' : 'h4';
-  const textWeight = 'medium' as const;
+  const textSize = size === 'small' ? 'caption' : size === 'medium' ? 'body' : 'h4';
+  const isDisabled = loading || disabled;
 
   return (
     <AnimatedTouchable
       style={[
         styles.button,
         {
-          backgroundColor: buttonStyles.backgroundColor,
-          borderColor: buttonStyles.borderColor,
-          borderWidth: buttonStyles.borderWidth,
-          height: buttonStyles.height,
-          paddingHorizontal: buttonStyles.paddingHorizontal,
-          borderRadius: buttonStyles.borderRadius,
+          backgroundColor: paletteStyle.backgroundColor,
+          borderColor: paletteStyle.borderColor,
+          borderWidth: paletteStyle.borderWidth,
+          height: sizeStyles.height,
+          paddingHorizontal: sizeStyles.paddingHorizontal,
+          borderRadius: sizeStyles.borderRadius,
+          opacity: isDisabled ? 0.65 : 1,
         },
         animatedStyle,
         style,
       ]}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
-      activeOpacity={0.8}
-      disabled={loading}
+      activeOpacity={0.85}
+      disabled={isDisabled}
       {...props}
     >
       {loading ? (
-        <ActivityIndicator color={buttonStyles.textColor} size="small" />
+        <ActivityIndicator color={paletteStyle.textColor} size="small" />
       ) : (
         <View style={styles.contentContainer}>
           {icon && iconPosition === 'left' && <View style={styles.iconLeft}>{icon}</View>}
-          <ThemedText
-            variant={textSize}
-            weight={textWeight}
-            style={{ color: buttonStyles.textColor }}
-          >
+          <ThemedText variant={textSize} weight="semibold" style={{ color: paletteStyle.textColor }}>
             {title}
           </ThemedText>
           {icon && iconPosition === 'right' && <View style={styles.iconRight}>{icon}</View>}
@@ -163,7 +160,6 @@ const styles = StyleSheet.create({
       web: {
         cursor: 'pointer',
         userSelect: 'none',
-        outlineStyle: 'none',
       },
     }),
   },
@@ -173,9 +169,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   iconLeft: {
-    marginRight: 8,
+    marginRight: Spacing.xs,
   },
   iconRight: {
-    marginLeft: 8,
+    marginLeft: Spacing.xs,
   },
 });

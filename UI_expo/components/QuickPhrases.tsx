@@ -1,21 +1,18 @@
 import React from 'react';
 import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useTheme } from '@/hooks/useThemeContext';
+import { Radii, Spacing, getElevationStyle } from '@/constants/theme';
 import ThemedText from './ThemedText';
-import Layout from '@/constants/Layout';
-import Animated, { 
-  useAnimatedStyle, 
-  useSharedValue, 
-  withSpring 
-} from 'react-native-reanimated';
 
 interface QuickPhrasesProps {
+  phrases?: string[];
   onSelectPhrase: (phrase: string) => void;
 }
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
-const QUICK_PHRASES = [
+const DEFAULT_PHRASES = [
   'Hello',
   'Thank you',
   'Yes',
@@ -28,76 +25,60 @@ const QUICK_PHRASES = [
   'Good night',
   'I am deaf',
   'Please speak slowly',
-  'Can you repeat?'
+  'Can you repeat?',
 ];
 
-export default function QuickPhrases({ onSelectPhrase }: QuickPhrasesProps) {
-  const { colors } = useTheme();
-
+export default function QuickPhrases({
+  phrases = DEFAULT_PHRASES,
+  onSelectPhrase,
+}: QuickPhrasesProps) {
   return (
     <View style={styles.container}>
       <ThemedText variant="h4" weight="semibold" style={styles.title}>
         Quick Phrases
       </ThemedText>
-      
-      <ScrollView 
+
+      <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        {QUICK_PHRASES.map((phrase, index) => (
-          <PhraseButton 
-            key={index}
-            phrase={phrase}
-            onPress={() => onSelectPhrase(phrase)}
-            colors={colors}
-          />
+        {phrases.map((phrase, index) => (
+          <PhraseButton key={`${phrase}-${index}`} phrase={phrase} onPress={() => onSelectPhrase(phrase)} />
         ))}
       </ScrollView>
     </View>
   );
 }
 
-function PhraseButton({ 
-  phrase, 
-  onPress, 
-  colors 
-}: { 
-  phrase: string; 
-  onPress: () => void;
-  colors: any;
-}) {
+function PhraseButton({ phrase, onPress }: { phrase: string; onPress: () => void }) {
+  const { colors } = useTheme();
   const scale = useSharedValue(1);
-  
-  const handlePressIn = () => {
-    scale.value = withSpring(0.95, { damping: 10, stiffness: 200 });
-  };
-  
-  const handlePressOut = () => {
-    scale.value = withSpring(1, { damping: 10, stiffness: 200 });
-  };
-  
-  const animatedStyle = useAnimatedStyle(() => {
-    return {
-      transform: [{ scale: scale.value }],
-    };
-  });
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
 
   return (
     <AnimatedPressable
       onPress={onPress}
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
+      onPressIn={() => {
+        scale.value = withSpring(0.96, { damping: 14, stiffness: 220 });
+      }}
+      onPressOut={() => {
+        scale.value = withSpring(1, { damping: 14, stiffness: 220 });
+      }}
       style={[
         styles.phraseButton,
-        { 
-          backgroundColor: colors.card,
+        getElevationStyle('subtle'),
+        {
+          backgroundColor: colors.surface,
           borderColor: colors.border,
         },
-        animatedStyle
+        animatedStyle,
       ]}
     >
-      <ThemedText variant="body" weight="medium">
+      <ThemedText variant="caption" weight="semibold">
         {phrase}
       </ThemedText>
     </AnimatedPressable>
@@ -106,27 +87,21 @@ function PhraseButton({
 
 const styles = StyleSheet.create({
   container: {
-    width: '100%',
-    marginTop: Layout.spacing.md,
-    paddingHorizontal: Layout.spacing.md,
+    marginVertical: Spacing.sm,
   },
   title: {
-    marginBottom: Layout.spacing.md,
+    marginBottom: Spacing.xs,
+    paddingHorizontal: Spacing.md,
   },
   scrollContent: {
-    paddingRight: Layout.spacing.lg,
-    paddingBottom: Layout.spacing.md,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 4,
+    gap: Spacing.xs,
   },
   phraseButton: {
-    paddingHorizontal: Layout.spacing.md,
-    paddingVertical: Layout.spacing.sm,
-    borderRadius: Layout.borderRadius.full,
-    marginRight: Layout.spacing.sm,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs,
+    borderRadius: Radii.full,
     borderWidth: 1,
-    elevation: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 1,
   },
 });

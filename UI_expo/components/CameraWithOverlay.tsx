@@ -1,461 +1,460 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { StyleSheet, View, Platform, Pressable, Alert } from 'react-native';
+import { StyleSheet, View, Platform, Pressable } from 'react-native';
 import { CameraView, CameraType, useCameraPermissions } from 'expo-camera';
-import { useTheme } from '@/hooks/useThemeContext';
-import ThemedText from './ThemedText';
-import Button from './Button';
-import { Camera, SwitchCamera, Megaphone, MegaphoneOff, Circle } from 'lucide-react-native';
-import Layout from '@/constants/Layout';
-import Animated, { 
-  useSharedValue, 
-  useAnimatedStyle, 
-  withRepeat, 
-  withTiming, 
+import { Camera, SwitchCamera, ShieldCheck, Circle, Square } from 'lucide-react-native';
+import Animated, {
+  useSharedValue,
+  useAnimatedStyle,
+  withRepeat,
+  withTiming,
   withSequence,
   Easing,
-  cancelAnimation 
+  cancelAnimation,
 } from 'react-native-reanimated';
-import { startRecording, stopRecording, processFrame } from '@/services/gestureService';
+import { useTheme } from '@/hooks/useThemeContext';
+import { Palette, Radii, Spacing, getElevationStyle } from '@/constants/theme';
+import { apiClient, StopRecordingResponse } from '@/services/apiClient';
+import ThemedText from './ThemedText';
+import Button from './Button';
+import StatusBadge from './ui/StatusBadge';
+import ErrorBanner from './ui/ErrorBanner';
+
+export interface FrameTelemetry {
+  sessionId: string;
+  frameNumber: number;
+  letter: string | null;
+}
 
 interface CameraWithOverlayProps {
   onTextRecognized: (text: string | null) => void;
-  isProcessing: boolean;
+  onFrameProcessed?: (telemetry: FrameTelemetry) => void;
+  onSessionChange?: (sessionId: string | null) => void;
+  onSessionCompleted?: (summary: StopRecordingResponse) => void;
+  isProcessing?: boolean;
   isRecording: boolean;
   onRecordingChange: (recording: boolean) => void;
 }
 
-// Frame capture interval in milliseconds
-const FRAME_CAPTURE_INTERVAL = 500; // 2 frames per second
+const FRAME_CAPTURE_INTERVAL = 500;
 
 export default function CameraWithOverlay({
   onTextRecognized,
-  isProcessing,
+  onFrameProcessed,
+  onSessionChange,
+  onSessionCompleted,
   isRecording,
   onRecordingChange,
 }: CameraWithOverlayProps) {
+  const { colors } = useTheme();
   const [permission, requestPermission] = useCameraPermissions();
   const [facing, setFacing] = useState<CameraType>('front');
-  const [audioEnabled, setAudioEnabled] = useState<boolean>(true);
   const [captureError, setCaptureError] = useState<string | null>(null);
-  
-  // Timer state
   const [elapsedTime, setElapsedTime] = useState<number>(0);
-  const timerIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  
-  // Reference to the camera
-  const cameraRef = useRef<any>(null);
-  
-  // Timer for capturing frames
-  const frameTimerRef = useRef<NodeJS.Timeout | null>(null);
-  
-  const recordingPulse = useSharedValue(1);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [frameCount, setFrameCount] = useState<number>(0);
+  const [isConnecting, setIsConnecting] = useState<boolean>(false);
 
-  // Handle recording state changes
+  const sessionIdRef = useRef<string | null>(null);
+  const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const frameTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const isCapturingRef = useRef<boolean>(false);
+  const cameraRef = useRef<any>(null);
+  const recordingPulse = useSharedValue(1);
+  const startSessionRef = useRef<() => Promise<void>>(async () => {});
+  const stopSessionRef = useRef<() => Promise<void>>(async () => {});
+
   useEffect(() => {
     if (isRecording) {
-      // Start the pulse animation
       recordingPulse.value = withRepeat(
         withSequence(
-          withTiming(1.2, { duration: 1000, easing: Easing.inOut(Easing.ease) }),
-          withTiming(1, { duration: 1000, easing: Easing.inOut(Easing.ease) })
+          withTiming(1.16, { duration: 850, easing: Easing.inOut(Easing.ease) }),
+          withTiming(1, { duration: 850, easing: Easing.inOut(Easing.ease) })
         ),
         -1,
         true
       );
-      
-      // Start a new recording session
-      startNewRecordingSession();
-      
-      // Start the timer
+
+      void startSessionRef.current();
       setElapsedTime(0);
       timerIntervalRef.current = setInterval(() => {
-        setElapsedTime(prev => prev + 1);
+        setElapsedTime((prev) => prev + 1);
       }, 1000);
     } else {
-      // Stop the pulse animation
       cancelAnimation(recordingPulse);
       recordingPulse.value = withTiming(1);
-      
-      // Stop the current recording session
-      stopCurrentRecordingSession();
-      
-      // Stop the timer
+      void stopSessionRef.current();
       if (timerIntervalRef.current) {
         clearInterval(timerIntervalRef.current);
         timerIntervalRef.current = null;
       }
     }
-    
-    // Cleanup function
+
     return () => {
       if (frameTimerRef.current) {
         clearInterval(frameTimerRef.current);
         frameTimerRef.current = null;
       }
-      
       if (timerIntervalRef.current) {
         clearInterval(timerIntervalRef.current);
         timerIntervalRef.current = null;
       }
     };
-  }, [isRecording]);
+  }, [isRecording, recordingPulse]);
 
   const animatedRecordingStyle = useAnimatedStyle(() => ({
     transform: [{ scale: recordingPulse.value }],
-    opacity: withTiming(isRecording ? 1 : 0, { duration: 300 }),
   }));
-  
-  // Format seconds into MM:SS format
+
   const formatTime = (seconds: number): string => {
     const minutes = Math.floor(seconds / 60);
     const remainingSeconds = seconds % 60;
     return `${minutes.toString().padStart(2, '0')}:${remainingSeconds.toString().padStart(2, '0')}`;
   };
 
-  // Start a new recording session
   const startNewRecordingSession = async () => {
+    setIsConnecting(true);
+    setCaptureError(null);
+    setFrameCount(0);
+
     try {
-      // Start the recording on the server
-      await startRecording({
+      // Pre-flight reachability check required by backend pipeline
+      await apiClient.listRecordings();
+
+      const started = await apiClient.startRecording({
         deviceType: Platform.OS,
         cameraFacing: facing,
         timestamp: new Date().toISOString(),
       });
-      
-      // Start capturing frames at regular intervals
-      frameTimerRef.current = setInterval(captureFrame, FRAME_CAPTURE_INTERVAL);
-      
-      // Notify the user that recording has started
 
+      sessionIdRef.current = started.session_id;
+      setActiveSessionId(started.session_id);
+      onSessionChange?.(started.session_id);
+
+      frameTimerRef.current = setInterval(() => {
+        void captureFrame();
+      }, FRAME_CAPTURE_INTERVAL);
     } catch (error) {
-      console.error('Failed to start recording:', error);
-      setCaptureError('Failed to start recording');
-      onRecordingChange(false); // Revert the recording state
+      const msg =
+        error instanceof Error
+          ? error.message
+          : 'Unable to connect to the ASL recognition server (port 5050).';
+      setCaptureError(msg);
+      onRecordingChange(false);
+    } finally {
+      setIsConnecting(false);
     }
   };
-  
-  // Stop the current recording session
+
   const stopCurrentRecordingSession = async () => {
-    // Clear the frame capture timer
     if (frameTimerRef.current) {
       clearInterval(frameTimerRef.current);
       frameTimerRef.current = null;
     }
-    
-    try {
-      // Stop the recording on the server
-      const result = await stopRecording();
-      console.log('Recording stopped:', result);
-      
-      // Notify the user that recording has stopped
 
+    const activeId = sessionIdRef.current;
+    sessionIdRef.current = null;
+    setActiveSessionId(null);
+    onSessionChange?.(null);
+
+    if (!activeId) return;
+
+    try {
+      const summary = await apiClient.stopRecording(activeId);
+      onSessionCompleted?.(summary);
     } catch (error) {
-      console.error('Failed to stop recording:', error);
-      // Even if stopping fails, we still want to clear the local recording state
+      console.warn('Failed to stop recording cleanly:', error);
     }
   };
-  
-  // Capture a frame and send it to the server
-//   const captureFrame = async () => {
-//   if (!cameraRef.current || !isRecording) return;
-  
 
-//   try {
-//     const photo = await cameraRef.current.takePictureAsync({
-//       quality: 0.5,
-//       base64: true,
-//       exif: false,
-//       skipProcessing: true,
-//     });
+  startSessionRef.current = startNewRecordingSession;
+  stopSessionRef.current = stopCurrentRecordingSession;
 
-//     // ⬇️  Call Flask and get its JSON
-//     const result = await processFrame(photo.base64);
-//     // props.onTextRecognized(result?.letter ?? null);   // must call every frame
+  const captureFrame = async () => {
+    if (!cameraRef.current || !isRecording || isCapturingRef.current) return;
+    isCapturingRef.current = true;
 
-// console.log('server result →', result);   // ⬅️  TEMP-log
-// onTextRecognized(result?.letter ?? null);
-//     // // ⬇️  Push the letter to the UI
-//     // if (result?.letter) {
-//     //   onTextRecognized(result.letter);   // <= THIS triggers AnimatedTranslation
-//     // }
+    try {
+      const photo = await cameraRef.current.takePictureAsync({
+        quality: 0.5,
+        base64: true,
+        exif: false,
+        skipProcessing: true,
+      });
 
-//     onTextRecognized(result?.letter ?? null);
-//   } catch (err) {
-//     console.error('captureFrame error:', err);
-//     setCaptureError('Error capturing frames');
-//   }
-// };
+      if (!photo?.base64) return;
+      const sid = sessionIdRef.current ?? undefined;
+      const result = await apiClient.processFrame(photo.base64, sid);
 
-const captureFrame = async () => {
-  if (!cameraRef.current || !isRecording) return;
+      const rawLabel = result?.letter;
+      const validLabel =
+        typeof rawLabel === 'string' && rawLabel.length === 1 && /^[0-9A-Z]$/.test(rawLabel)
+          ? rawLabel
+          : null;
 
-  try {
-    // 1️⃣ grab a still
-    const photo = await cameraRef.current.takePictureAsync({
-      quality:        0.5,
-      base64:         true,
-      exif:           false,
-      skipProcessing: true,
-    });
-
-    // 2️⃣ send to Flask → { letter: 'A' | null }
-    const result = await processFrame(photo.base64);
-    console.log('server result →', result);        // debug
-
-    // 3️⃣ forward only clean single-char A–Z letters
-    const l     = result?.letter;
-    const isAZ  = typeof l === 'string' && l.length === 1 && /^[A-Z]$/.test(l);
-    onTextRecognized(isAZ ? l : null);
-  } catch (err) {
-    console.error('captureFrame error:', err);
-    setCaptureError('Error capturing frames');
-  }
-};
+      setFrameCount(result.frame_number + 1);
+      onFrameProcessed?.({
+        sessionId: result.session_id,
+        frameNumber: result.frame_number,
+        letter: validLabel,
+      });
+      onTextRecognized(validLabel);
+    } catch (err) {
+      setCaptureError(err instanceof Error ? err.message : 'Error capturing frame');
+    } finally {
+      isCapturingRef.current = false;
+    }
+  };
 
   if (!permission) {
     return (
-      <View style={[styles.container, { backgroundColor: '#463f3a' }]}>
-        <ThemedText style={{ color: '#f4f3ee' }}>Requesting camera permission...</ThemedText>
+      <View
+        style={[
+          styles.permissionContainer,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
+        <ThemedText color="secondary">Checking camera permissions...</ThemedText>
       </View>
     );
   }
 
   if (!permission.granted) {
     return (
-      <View style={[styles.container, { backgroundColor: '#463f3a' }]}>
-        <ThemedText 
-          variant="h3" 
-          style={[styles.permissionText, { color: '#f4f3ee' }]}
-        >
-          We need your permission to use the camera
+      <View
+        style={[
+          styles.permissionContainer,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
+        <View style={[styles.onboardingIcon, { backgroundColor: colors.primarySoft }]}>
+          <Camera size={32} color={colors.primaryDeep} />
+        </View>
+        <ThemedText variant="h3" weight="bold" style={styles.permissionText}>
+          Enable Camera for Sign Translation
         </ThemedText>
-        <Button 
-          title="Grant Permission" 
-          onPress={requestPermission} 
+        <ThemedText variant="caption" color="secondary" style={styles.permissionSubtext}>
+          LuminaSign captures a frame every 500ms and sends it exclusively to your local Flask +
+          MediaPipe backend to classify ASL gestures (0–9, A–Z).
+        </ThemedText>
+        <View style={[styles.privacyNote, { backgroundColor: colors.inclusionSoft, borderColor: colors.sage }]}>
+          <ShieldCheck size={16} color={colors.inclusion} />
+          <ThemedText variant="small" weight="semibold" style={{ color: colors.primaryDeep }}>
+            Privacy-First Local Processing • No External Cloud Upload
+          </ThemedText>
+        </View>
+        <Button
+          title="Grant Camera Access"
+          onPress={requestPermission}
           variant="primary"
-          size="large" 
-          style={{ backgroundColor: '#e0afa0' }}
+          size="large"
         />
       </View>
     );
   }
 
-  const toggleCameraFacing = () => {
-    setFacing(current => (current === 'front' ? 'back' : 'front'));
-  };
-  
-  const toggleAudio = () => {
-    setAudioEnabled(prev => !prev);
-  };
+  return (
+    <View style={[styles.container, { borderColor: colors.border }]}>
+      <CameraView style={styles.camera} facing={facing} ref={cameraRef}>
+        <View style={styles.overlay}>
+          {/* Top Camera HUD Bar */}
+          <View style={styles.hudTop}>
+            <View style={styles.hudBadges}>
+              <StatusBadge
+                label={
+                  isConnecting
+                    ? 'Starting Session...'
+                    : isRecording
+                      ? `REC • ${formatTime(elapsedTime)}`
+                      : 'Camera Ready'
+                }
+                tone={isConnecting ? 'processing' : isRecording ? 'live' : 'neutral'}
+                pulse={isRecording}
+              />
 
-  const toggleRecording = () => {
-    // If there's a capture error, clear it when starting a new recording
-    if (captureError && !isRecording) {
-      setCaptureError(null);
-    }
-    
-    onRecordingChange(!isRecording);
-  };
-  
+              {activeSessionId && (
+                <View style={[styles.metaPill, { backgroundColor: colors.glassSurface, borderColor: colors.border }]}>
+                  <ThemedText variant="small" weight="semibold">
+                    Session #{activeSessionId}
+                  </ThemedText>
+                </View>
+              )}
 
-return (
-  <View style={styles.container}>
-    {/* ── camera fills the whole container ── */}
-    <CameraView
-      style={StyleSheet.absoluteFill}  // full-bleed camera
-      facing={facing}
-      ref={cameraRef}
-    />
+              {isRecording && (
+                <View style={[styles.metaPill, { backgroundColor: colors.glassSurface, borderColor: colors.border }]}>
+                  <ThemedText variant="small" weight="semibold">
+                    Frames: {frameCount}
+                  </ThemedText>
+                </View>
+              )}
+            </View>
 
-    {/* ── overlay UI sits above the camera ── */}
-    <View style={styles.overlay}>
-      {/* ---------- header ---------- */}
-      <View style={[styles.header, { justifyContent: 'center' }]}>
-        <ThemedText
-          variant="h3"
-          style={[styles.title, { color: '#f4f3ee', textAlign: 'center', width: '100%' }]}
-        >
-          Sign Language Translator
-        </ThemedText>
-
-        {isRecording && (
-          <View style={[styles.recordingIndicator, { backgroundColor: '#463f3a' }]}>
-            <Animated.View style={[styles.recordingDot, animatedRecordingStyle]} />
-            <ThemedText style={[styles.recordingText, { color: '#f4f3ee' }]}>
-              Recording
-            </ThemedText>
+            {isRecording && (
+              <Animated.View style={[styles.liveRing, animatedRecordingStyle]}>
+                <View style={[styles.liveDot, { backgroundColor: Palette.statusAlert }]} />
+              </Animated.View>
+            )}
           </View>
-        )}
 
-        {/* Timer */}
-        <View style={[styles.timerContainer, { opacity: isRecording ? 1 : 0 }]}>
-          <ThemedText style={[styles.timerText, { color: '#f4f3ee' }]}>
-            {formatTime(elapsedTime)}
-          </ThemedText>
-        </View>
-
-        {/* Capture error */}
-        {captureError && (
-          <View style={[styles.errorIndicator, { backgroundColor: '#e76f51' }]}>
-            <ThemedText style={[styles.errorText, { color: '#fff' }]}>
-              {captureError}
-            </ThemedText>
-          </View>
-        )}
-      </View>
-
-      {/* ---------- controls ---------- */}
-      <View style={styles.controls}>
-        <Pressable
-          style={[styles.controlButton, { backgroundColor: '#bcb8b1' }]}
-          onPress={toggleAudio}
-        >
-          {audioEnabled ? (
-            <Megaphone size={24} color="#463f3a" />
-          ) : (
-            <MegaphoneOff size={24} color="#463f3a" />
+          {captureError && (
+            <ErrorBanner
+              message={captureError}
+              tone="alert"
+              onDismiss={() => setCaptureError(null)}
+            />
           )}
-        </Pressable>
 
-        <Pressable
-          style={[
-            styles.recordButton,
-            { borderColor: '#e0afa0' },
-            isRecording && { backgroundColor: 'rgba(224, 175, 160, 0.2)' },
-          ]}
-          onPress={toggleRecording}
-        >
-          <Circle
-            size={24}
-            color={isRecording ? '#e0afa0' : '#f4f3ee'}
-            fill={isRecording ? '#e0afa0' : 'transparent'}
-          />
-        </Pressable>
+          {/* Bottom Capture Controls */}
+          <View style={styles.controls}>
+            <Pressable
+              style={[
+                styles.recordButton,
+                getElevationStyle('floating'),
+                {
+                  borderColor: isRecording ? Palette.statusAlert : '#FFFFFF',
+                  backgroundColor: isRecording
+                    ? 'rgba(200, 90, 83, 0.35)'
+                    : 'rgba(74, 124, 155, 0.55)',
+                },
+              ]}
+              onPress={() => {
+                if (captureError && !isRecording) setCaptureError(null);
+                onRecordingChange(!isRecording);
+              }}
+              accessibilityLabel={isRecording ? 'Stop live recognition' : 'Start live recognition'}
+            >
+              {isRecording ? (
+                <Square size={24} color="#FFFFFF" fill="#FFFFFF" />
+              ) : (
+                <Circle size={28} color="#FFFFFF" />
+              )}
+            </Pressable>
 
-        <Pressable
-          style={[styles.controlButton, { backgroundColor: '#bcb8b1' }]}
-          onPress={toggleCameraFacing}
-        >
-          <SwitchCamera size={24} color="#463f3a" />
-        </Pressable>
-      </View>
+            <Pressable
+              style={[
+                styles.controlButton,
+                getElevationStyle('card'),
+                { backgroundColor: colors.glassSurface, borderColor: colors.border },
+              ]}
+              onPress={() => setFacing((c) => (c === 'front' ? 'back' : 'front'))}
+              accessibilityLabel="Switch camera facing"
+            >
+              <SwitchCamera size={22} color={colors.primaryDeep} />
+            </Pressable>
+          </View>
+        </View>
+      </CameraView>
     </View>
-  </View>
-);
-
+  );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#000',
-    borderRadius: Layout.borderRadius.lg,
+    backgroundColor: Palette.blueDeepSlate,
+    borderRadius: Radii.lg,
+    borderWidth: 1,
     overflow: 'hidden',
+    minHeight: 360,
   },
   camera: {
     flex: 1,
   },
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    padding: Layout.spacing.lg,
+    backgroundColor: 'rgba(19, 29, 36, 0.22)',
+    padding: Spacing.md,
     justifyContent: 'space-between',
   },
-  header: {
+  hudTop: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    marginBottom: Layout.spacing.md,
+    gap: Spacing.sm,
   },
-  title: {
-    textShadowColor: 'rgba(0,0,0,0.5)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 4,
-  },
-  recordingIndicator: {
+  hudBadges: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    paddingHorizontal: Layout.spacing.md,
-    paddingVertical: Layout.spacing.sm,
-    borderRadius: Layout.borderRadius.full,
-    position: 'absolute',
-    top: 10 * 5,
-    right: Layout.spacing.lg,
+    gap: Spacing.xs,
+    flex: 1,
   },
-  recordingDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#e0afa0',
-    marginRight: Layout.spacing.sm,
+  metaPill: {
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 5,
+    borderRadius: Radii.full,
+    borderWidth: 1,
   },
-  recordingText: {
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  // Timer styles
-  timerContainer: {
-    paddingHorizontal: Layout.spacing.md,
-    paddingVertical: Layout.spacing.sm,
-    borderRadius: Layout.borderRadius.full,
-    backgroundColor: '#463f3a',
-    position: 'absolute',
-    top: 10 * 5,
-    left: Layout.spacing.lg,
-  },
-  timerText: {
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  errorIndicator: {
-    flexDirection: 'row',
+  liveRing: {
+    width: 24,
+    height: 24,
+    borderRadius: Radii.full,
+    backgroundColor: 'rgba(255, 255, 255, 0.9)',
     alignItems: 'center',
-    paddingHorizontal: Layout.spacing.md,
-    paddingVertical: Layout.spacing.sm,
-    borderRadius: Layout.borderRadius.full,
-    position: 'absolute',
-    bottom: -Layout.spacing.xl,
-    alignSelf: 'center',
+    justifyContent: 'center',
   },
-  errorText: {
-    fontSize: 14,
-    fontWeight: '500',
+  liveDot: {
+    width: 10,
+    height: 10,
+    borderRadius: Radii.full,
   },
   controls: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    gap: Layout.spacing.xl,
-    paddingBottom: Layout.spacing.xl,
+    gap: Spacing.lg,
+    paddingBottom: Spacing.xs,
   },
   controlButton: {
     width: 48,
     height: 48,
-    borderRadius: 24,
+    borderRadius: Radii.full,
+    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 3.84,
-    elevation: 5,
+    ...Platform.select({ web: { cursor: 'pointer' } }),
   },
   recordButton: {
     width: 72,
     height: 72,
-    borderRadius: 36,
-    backgroundColor: 'rgba(244, 243, 238, 0.2)',
+    borderRadius: Radii.full,
     borderWidth: 3,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 3.84,
-    elevation: 5,
+    ...Platform.select({ web: { cursor: 'pointer' } }),
+  },
+  permissionContainer: {
+    flex: 1,
+    minHeight: 360,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.xl,
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+    gap: Spacing.sm,
+  },
+  onboardingIcon: {
+    width: 68,
+    height: 68,
+    borderRadius: Radii.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
   },
   permissionText: {
     textAlign: 'center',
-    marginBottom: Layout.spacing.xl,
+  },
+  permissionSubtext: {
+    textAlign: 'center',
+    maxWidth: 420,
+  },
+  privacyNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs,
+    borderRadius: Radii.full,
+    borderWidth: 1,
+    marginVertical: Spacing.xs,
   },
 });
